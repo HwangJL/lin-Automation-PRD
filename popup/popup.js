@@ -35,6 +35,7 @@
     interactionCount: $('#interactionCount'),
     elementCount: $('#elementCount'),
     btnExportInteractions: $('#btnExportInteractions'),
+    btnGenerateManual: $('#btnGenerateManual'),
     btnGenerate: $('#btnGenerate'),
     generateHint: $('#generateHint'),
     previewSection: $('#previewSection'),
@@ -164,6 +165,7 @@
     dom.btnStartListen.addEventListener('click', startListening);
     dom.btnStopListen.addEventListener('click', stopListening);
     dom.btnExportInteractions.addEventListener('click', exportInteractions);
+    dom.btnGenerateManual.addEventListener('click', generateManual);
     dom.btnGenerate.addEventListener('click', generatePRD);
 
     dom.btnClosePreview.addEventListener('click', () => {
@@ -358,6 +360,203 @@
     } catch (error) {
       showToast('导出失败：' + error.message, 'error');
     }
+  }
+
+  // ===== 操作手册生成（popup直接调用AI） =====
+
+  async function generateManual() {
+    if (!state.isConfigured) {
+      showToast('请先配置有效的API Key', 'warning');
+      switchTab('settings');
+      return;
+    }
+
+    if (state.interactionCount === 0) {
+      showToast('请先启动监听并操作页面', 'warning');
+      return;
+    }
+
+    showLoading('正在采集页面数据...');
+
+    try {
+      const dataResponse = await sendTabMessage({ type: 'getCollectedData' });
+      if (!dataResponse.success || !dataResponse.data) {
+        hideLoading();
+        showToast('获取页面数据失败，请确认监听已启动', 'error');
+        return;
+      }
+
+      showLoading('正在调用AI生成用户操作手册...');
+
+      const pageData = dataResponse.data;
+
+      const config = await chrome.storage.local.get(['apiKey', 'apiUrl', 'model']);
+      const apiKey = config.apiKey || '';
+      const apiUrl = config.apiUrl || DEFAULT_API_URL;
+      const model = config.model || DEFAULT_MODEL;
+
+      if (!apiKey) {
+        hideLoading();
+        showToast('API Key未配置', 'error');
+        return;
+      }
+
+      const systemPrompt = buildManualSystemPrompt();
+      const userPrompt = buildManualUserPrompt(pageData);
+
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.3,
+          max_tokens: 4096,
+        }),
+      });
+
+      if (!response.ok) {
+        hideLoading();
+        let errorMsg = `HTTP错误 ${response.status}`;
+        try {
+          const errorData = await response.json();
+          errorMsg = errorData.error?.message || errorMsg;
+        } catch (e) { /* 忽略 */ }
+        if (response.status === 401) errorMsg = 'API Key无效或已过期，请重新配置';
+        showToast('生成失败：' + errorMsg, 'error');
+        return;
+      }
+
+      const data = await response.json();
+      if (!data.choices || data.choices.length === 0) {
+        hideLoading();
+        showToast('AI返回数据为空，请重试', 'error');
+        return;
+      }
+
+      const content = data.choices[0].message.content;
+      const pageName = extractPageName(content);
+      const fileName = generateFileName(pageName, '操作手册');
+
+      hideLoading();
+
+      state.currentPRD = {
+        id: 'manual_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9),
+        content,
+        fileName,
+        pageName,
+        pageUrl: pageData.url || '',
+        type: 'manual',
+        createTime: Date.now(),
+      };
+
+      // 自动保存到历史记录
+      try {
+        await dbSavePRD(state.currentPRD);
+      } catch (e) { /* 保存失败不影响预览 */ }
+
+      dom.previewContent.textContent = content;
+      dom.previewSection.style.display = 'block';
+      showToast('操作手册生成成功，已保存到历史', 'success');
+    } catch (error) {
+      hideLoading();
+      let hint = error.message;
+      if (hint.includes('Failed to fetch') || hint.includes('NetworkError')) {
+        hint = '网络请求失败，请检查API地址和网络连接';
+      }
+      showToast('生成失败：' + hint, 'error');
+    }
+  }
+
+  function buildManualSystemPrompt() {
+    return `你是一位资深技术文档工程师，擅长编写清晰、易懂的用户操作手册。
+你的任务是根据提供的网页交互数据和页面信息，生成一份面向终端用户的操作手册。
+
+要求：
+1. 严格按照指定的Markdown模板结构输出
+2. 内容必须基于提供的页面数据，不得臆造功能
+3. 语言为简体中文，通俗易懂，面向非技术用户
+4. 操作步骤要详细、具体，每一步都要明确用户需要做什么、看到什么
+5. 所有模块必须完整输出，不可省略
+6. 输出纯Markdown格式，不要用代码块包裹
+
+输出模板结构：
+# 【页面/系统名称】用户操作手册
+
+## 1. 手册概述
+（产品简介、适用对象、手册用途）
+
+## 2. 功能导航
+| 序号 | 功能模块 | 功能说明 |
+|------|---------|---------|
+| 1    |         |         |
+
+## 3. 操作步骤详解
+### 3.1 [功能模块名称]
+**前置条件：**（使用该功能前需要满足的条件）
+**操作步骤：**
+1. 步骤一（具体操作 + 在哪里操作）
+2. 步骤二（具体操作 + 预期反馈）
+3. ...
+**预期结果：**（操作完成后的预期效果）
+
+（按功能模块逐个展开）
+
+## 4. 常见问题与解答
+| 序号 | 问题 | 解答 |
+|------|------|------|
+| 1    |       |      |
+
+## 5. 注意事项与提示
+- （使用过程中需要特别注意的事项、限制、风险提示等）`;
+  }
+
+  function buildManualUserPrompt(pageData) {
+    const { pageInfo, interactions, elements, url, title } = pageData;
+
+    let prompt = `请根据以下网页数据生成用户操作手册：\n\n`;
+    prompt += `## 页面基础信息\n`;
+    prompt += `- 页面标题：${title || '未知'}\n`;
+    prompt += `- 页面URL：${url || '未知'}\n\n`;
+
+    if (pageInfo && pageInfo.length > 0) {
+      prompt += `## 页面结构信息\n`;
+      prompt += pageInfo.map(info => `- ${info}`).join('\n');
+      prompt += '\n\n';
+    }
+
+    if (elements && elements.length > 0) {
+      prompt += `## 页面元素信息\n`;
+      prompt += elements.map(el => {
+        let desc = `- 类型：${el.type}，标签：${el.label || el.text || '无'}`;
+        if (el.placeholder) desc += `，占位符：${el.placeholder}`;
+        if (el.required) desc += `，必填`;
+        if (el.options && el.options.length > 0) desc += `，选项：${el.options.join('/')}`;
+        return desc;
+      }).join('\n');
+      prompt += '\n\n';
+    }
+
+    if (interactions && interactions.length > 0) {
+      prompt += `## 用户交互行为记录（按操作顺序）\n`;
+      prompt += interactions.map((inter, i) => {
+        let desc = `${i + 1}. 操作类型：${inter.type}`;
+        if (inter.target) desc += `，目标：${inter.target}`;
+        if (inter.value !== undefined && inter.value !== '') desc += `，输入值：${inter.value}`;
+        if (inter.result) desc += `，结果：${inter.result}`;
+        return desc;
+      }).join('\n');
+      prompt += '\n\n';
+    }
+
+    prompt += `请严格按照操作手册模板结构生成完整的Markdown文档，语言通俗易懂，步骤清晰详细，面向非技术终端用户。`;
+    return prompt;
   }
 
   // ===== PRD生成（popup直接调用AI，不经过background） =====
@@ -774,6 +973,7 @@
   function updateGenerateButton() {
     const canGenerate = state.isConfigured && state.isListening && state.interactionCount > 0;
     dom.btnGenerate.disabled = !canGenerate;
+    dom.btnGenerateManual.disabled = !canGenerate;
 
     if (!state.isConfigured) {
       dom.generateHint.textContent = '请先配置有效的API Key';
@@ -821,8 +1021,8 @@
       let pageUrl = '';
       try { pageUrl = record.pageUrl ? new URL(record.pageUrl).pathname : ''; } catch (e) { pageUrl = record.pageUrl || ''; }
 
-      const typeLabel = record.type === 'interaction' ? '交互记录' : 'PRD文档';
-      const typeClass = record.type === 'interaction' ? 'tag-interaction' : 'tag-prd';
+      const typeLabel = record.type === 'interaction' ? '交互记录' : record.type === 'manual' ? '操作手册' : 'PRD文档';
+      const typeClass = record.type === 'interaction' ? 'tag-interaction' : record.type === 'manual' ? 'tag-manual' : 'tag-prd';
 
       item.innerHTML = `
         <div class="history-info">

@@ -498,6 +498,11 @@ body {
   color: #D97706;
 }
 
+.tag-manual {
+  background: #E0F2FE;
+  color: #0369A1;
+}
+
 .history-meta {
   font-size: 11px;
   color: var(--text-hint);
