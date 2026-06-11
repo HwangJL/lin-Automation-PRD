@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PRD智能生成助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 头部 -->
+    <header class="header">
+      <div class="header-left">
+        <span class="logo">P</span>
+        <h1 class="title">PRD智能生成助手</h1>
+      </div>
+      <div class="header-right">
+        <span class="status-dot" id="statusDot"></span>
+        <span class="status-text" id="statusText">未监听</span>
+      </div>
+    </header>
+
+    <!-- 导航标签 -->
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="main">功能操作</button>
+      <button class="nav-tab" data-tab="settings">API设置</button>
+      <button class="nav-tab" data-tab="history">历史记录</button>
+    </nav>
+
+    <!-- 主内容区 -->
+    <main class="content">
+      <!-- 功能操作面板 -->
+      <section class="tab-panel active" id="panelMain">
+        <!-- 监听控制 -->
+        <div class="control-section">
+          <div class="section-header">
+            <span class="section-icon">📡</span>
+            <span class="section-title">页面监听</span>
+          </div>
+          <div class="control-row">
+            <button class="btn btn-primary" id="btnStartListen">
+              <span class="btn-icon">▶</span>启动监听
+            </button>
+            <button class="btn btn-secondary" id="btnStopListen" disabled>
+              <span class="btn-icon">⏹</span>停止监听
+            </button>
+          </div>
+          <div class="info-bar" id="listenInfo">
+            <span>交互记录：<strong id="interactionCount">0</strong> 条</span>
+            <span>页面元素：<strong id="elementCount">0</strong> 个</span>
+          </div>
+        </div>
+
+        <!-- 交互记录导出 -->
+        <div class="control-section">
+          <div class="section-header">
+            <span class="section-icon">📋</span>
+            <span class="section-title">交互记录</span>
+          </div>
+          <button class="btn btn-secondary btn-full" id="btnExportInteractions" disabled>
+            导出交互记录
+          </button>
+          <p class="hint-text">导出当前页面的交互行为记录为Markdown文件</p>
+        </div>
+
+        <!-- PRD生成 -->
+        <div class="control-section">
+          <div class="section-header">
+            <span class="section-icon">📄</span>
+            <span class="section-title">PRD生成</span>
+          </div>
+          <button class="btn btn-accent btn-full" id="btnGenerate" disabled>
+            生成PRD文档
+          </button>
+          <p class="hint-text" id="generateHint">请先启动监听并操作页面，然后生成PRD文档</p>
+        </div>
+
+        <!-- 预览区域 -->
+        <div class="preview-section" id="previewSection" style="display:none;">
+          <div class="section-header">
+            <span class="section-icon">👁</span>
+            <span class="section-title">文档预览</span>
+            <button class="btn-icon-only" id="btnClosePreview" title="关闭预览">✕</button>
+          </div>
+          <div class="preview-content" id="previewContent"></div>
+          <div class="preview-actions">
+            <button class="btn btn-primary" id="btnExport">导出MD文件</button>
+          </div>
+        </div>
+
+        <!-- 加载状态 -->
+        <div class="loading-overlay" id="loadingOverlay" style="display:none;">
+          <div class="loading-spinner"></div>
+          <p class="loading-text" id="loadingText">正在生成PRD文档...</p>
+        </div>
+      </section>
+
+      <!-- API设置面板 -->
+      <section class="tab-panel" id="panelSettings">
+        <div class="control-section">
+          <div class="section-header">
+            <span class="section-icon">🔑</span>
+            <span class="section-title">API配置</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">API Key <span class="required">*</span></label>
+            <div class="input-group">
+              <input type="password" class="form-input" id="inputApiKey" placeholder="请输入API Key">
+              <button class="btn-icon-only" id="btnToggleKey" title="显示/隐藏">👁</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">API接口地址</label>
+            <input type="text" class="form-input" id="inputApiUrl" placeholder="默认使用OpenAI接口地址">
+          </div>
+          <div class="form-group">
+            <label class="form-label">模型名称</label>
+            <input type="text" class="form-input" id="inputModel" placeholder="如：gpt-4o-mini">
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" id="btnSaveConfig">保存配置</button>
+            <button class="btn btn-secondary" id="btnTestConnection">测试连接</button>
+          </div>
+          <div class="config-status" id="configStatus"></div>
+        </div>
+      </section>
+
+      <!-- 历史记录面板 -->
+      <section class="tab-panel" id="panelHistory">
+        <div class="control-section">
+          <div class="section-header">
+            <span class="section-icon">📁</span>
+            <span class="section-title">历史记录</span>
+            <button class="btn-text-danger" id="btnClearAll" style="display:none;">清空全部</button>
+          </div>
+          <div class="history-list" id="historyList">
+            <div class="empty-state" id="historyEmpty">
+              <p>暂无历史记录</p>
+              <p class="hint-text">生成PRD文档后将自动保存到此处</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 历史预览 -->
+        <div class="preview-section" id="historyPreviewSection" style="display:none;">
+          <div class="section-header">
+            <span class="section-icon">👁</span>
+            <span class="section-title" id="historyPreviewTitle">文档预览</span>
+            <button class="btn-icon-only" id="btnCloseHistoryPreview" title="关闭预览">✕</button>
+          </div>
+          <div class="preview-content" id="historyPreviewContent"></div>
+          <div class="preview-actions">
+            <button class="btn btn-primary" id="btnReDownload">重新下载</button>
+            <button class="btn btn-danger" id="btnDeleteRecord">删除记录</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast提示 -->
+    <div class="toast-container" id="toastContainer"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
